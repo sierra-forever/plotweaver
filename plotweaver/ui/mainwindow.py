@@ -5,7 +5,6 @@ import html
 import os
 import shlex
 import shutil
-import subprocess
 import sys
 from pathlib import Path
 
@@ -24,6 +23,7 @@ from ..model import (CHAPTER_NUM_RE, OUTLINE_TYPES, STATUSES, TYPE_LABELS, Entit
 from ..prose import PROSE_FILTER
 from ..sample import build_sample, is_older, sample_version
 from ..settings import app_settings, is_portable, sample_locations
+from ..launch import failure_text, open_with_default_app, start
 from ..wordlog import DEFAULT_DAY_START, WordLog, draft_counts
 from .editor import EntityEditor
 from .theme import THEMES, accent, apply_theme, current_theme
@@ -254,6 +254,12 @@ def detect_focuswriter() -> str:
                 cand = Path(base) / sub / "FocusWriter.exe"
                 if cand.exists():
                     return str(cand)
+    elif sys.platform.startswith("linux"):
+        # Flatpak installs (system-wide or per-user) export a launcher script
+        for base in ("/var/lib/flatpak", os.path.expanduser("~/.local/share/flatpak")):
+            cand = Path(base) / "exports" / "bin" / "org.gottcode.FocusWriter"
+            if cand.exists():
+                return str(cand)
     return ""
 
 
@@ -302,7 +308,7 @@ class MainWindow(QMainWindow):
         self.editor.browseProse.connect(self.browse_prose)
         self.editor.createProse.connect(self.create_prose)
         self.editor.error.connect(lambda m: self.statusBar().showMessage(m, 8000))
-        self.editor.openFile.connect(lambda p: QDesktopServices.openUrl(QUrl.fromLocalFile(str(p))))
+        self.editor.openFile.connect(self.open_external)
 
         # ---------- views
         self.cork = CorkboardView(self.settings)
@@ -647,7 +653,7 @@ class MainWindow(QMainWindow):
 
     def reveal_folder(self):
         if self.project:
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.project.root)))
+            self.open_external(self.project.root)
 
     def reload(self):
         if not self.project:
@@ -1403,11 +1409,27 @@ class MainWindow(QMainWindow):
                 args = shlex.split(cmd, posix=not sys.platform.startswith("win"))
                 args = [a.strip('"') for a in args]
             try:
-                subprocess.Popen(args + [str(path)])
-                return
+                proc, log = start(args + [str(path)])
             except OSError as ex:
                 self.statusBar().showMessage(f"Couldn't start “{cmd}”: {ex}. Using the default app.", 8000)
-        QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+            else:
+                # A program that can't run often starts and then dies at once; say so instead of
+                # leaving the user wondering why nothing opened.
+                QTimer.singleShot(2500, lambda: self._check_launch(cmd, proc, log, path))
+                return
+        self.open_external(path)
+
+    def _check_launch(self, cmd, proc, log, path):
+        err = failure_text(proc, log)
+        if err:
+            QMessageBox.warning(self, "Draft editor didn't start",
+                                f"“{cmd}” {err}\n\nOpening the draft in its default app instead. "
+                                "You can set the command in File → Preferences.")
+            self.open_external(path)
+
+    def open_external(self, path):
+        if not open_with_default_app(Path(path)):
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
 
     def open_prose_path(self, path: Path):
         if not path.exists():

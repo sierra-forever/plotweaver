@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.6.1
+
+- **Linux: FocusWriter now opens from the AppImage.** The packaged app points the library and Qt
+  plugin paths at its own bundled Qt, and FocusWriter inherited them, loaded the wrong Qt, and
+  quit at once ("symbol lookup error"), whether it was auto-detected or set in Preferences.
+  Programs Plotweaver starts now get the environment from before the app changed it. The same
+  fix applies to opening drafts, portraits, and the project folder in their default apps.
+- If the draft editor quits straight after starting, Plotweaver now says so and shows its error,
+  then opens the draft in the default app instead of failing silently.
+- FocusWriter installed from Flathub is now auto-detected.
+
 ## 0.6.0
 
 **Daily word count**
